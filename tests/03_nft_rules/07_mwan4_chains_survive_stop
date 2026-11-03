@@ -36,6 +36,22 @@ table inet fw4 {
 		type filter hook forward priority filter; policy drop;
 	}
 
+	chain dstnat {
+		type nat hook prerouting priority dstnat; policy accept;
+	}
+
+	chain mangle_prerouting {
+		type filter hook prerouting priority mangle; policy accept;
+	}
+
+	chain mangle_output {
+		type route hook output priority mangle; policy accept;
+	}
+
+	chain mangle_forward {
+		type filter hook forward priority mangle; policy accept;
+	}
+
 	chain mwan4_hook {
 		jump mwan4_iface_in_wan
 	}
