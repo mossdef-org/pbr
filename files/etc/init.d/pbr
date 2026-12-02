@@ -23,8 +23,6 @@ else
 \tstatus\tDisplays current routing mode and nft file paths
 \t\tUse '-d' option for detailed diagnostic output
 \tsupport\tShow diagnostic info and mask sensitive data
-\t\tUse '-p' option to automatically upload data under PBR paste.ee account
-\t\t\tWARNING: while paste.ee uploads are unlisted, they are still publicly available
 "
 fi
 
