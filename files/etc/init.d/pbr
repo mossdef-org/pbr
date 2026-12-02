@@ -13,9 +13,7 @@ if type extra_command 1>/dev/null 2>&1; then
 	extra_command 'on_interface_reload' "Run service on indicated interface reload"
 	extra_command 'status' "Displays current routing mode and nft file paths
 		Use '-d' option for detailed diagnostic output"
-	extra_command 'support' "Show diagnostic info and mask sensitive data
-		Use '-p' option to automatically upload data under PBR paste.ee account
-			WARNING: while paste.ee uploads are unlisted, they are still publicly available"
+	extra_command 'support' "Show diagnostic info and mask sensitive data"
 	extra_command 'version' "Show version information"
 else
 # shellcheck disable=SC2034
@@ -156,44 +154,9 @@ on_interface_reload() {
 	service_started 'on_interface_reload'
 }
 support() {
-	local _paste=0
-	for _arg in "$@"; do [ "$_arg" = "-p" ] && _paste=1; done
 	local _tmpfile="/var/${packageName}-support"
 	$_ucode support 2>&1 | tee "$_tmpfile"
-	if [ "$_paste" = "1" ]; then
-		printf "Uploading to paste.ee... "
-		if command -v curl >/dev/null 2>&1; then
-			json_init
-			json_add_string "description" "${packageName}-support"
-			json_add_array "sections"
-			json_add_object '0'
-			json_add_string "name" "$(uci -q get system.@system[0].hostname)"
-			json_add_string "contents" "$(cat "$_tmpfile")"
-			json_close_object
-			json_close_array
-			local _payload _out _id _success
-			_payload="$(json_dump)"
-			_out="$(curl -s 'https://api.paste.ee/v1/pastes' \
-				-X POST \
-				-H 'Content-Type: application/json' \
-				-H 'X-Auth-Token:uVOJt6pNqjcEWu7qiuUuuxWQafpHhwMvNEBviRV2B' \
-				-d "$_payload")"
-			json_load "$_out"
-			json_get_var _id id
-			json_get_var _success success
-			if [ "$_success" = "1" ]; then
-				printf "https://paste.ee/p/%s \033[0;32m[✓]\033[0m\n" "$_id"
-			else
-				printf "\033[0;31m[✗]\033[0m\n"
-			fi
-		else
-			printf "\033[0;31m[✗]\033[0m\n"
-			printf "\033[0;31mERROR:\033[0m curl not found. Run 'opkg update; opkg install curl ca-bundle' to install.\n"
-		fi
-		rm -f "$_tmpfile"
-	else
-		printf "Support details logged to '%s'.\n" "$_tmpfile"
-	fi
+	printf "Support details logged to '%s'.\n" "$_tmpfile"
 }
 version() { $_ucode version "$@"; }
 
