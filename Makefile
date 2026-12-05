@@ -30,7 +30,8 @@ define Package/pbr
 	+!BUSYBOX_DEFAULT_SED:sed \
 	+kmod-nft-core \
 	+kmod-nft-nat \
-	+nftables-json
+	+nftables-json \
+	+firewall4
 endef
 
 define Package/pbr/description
