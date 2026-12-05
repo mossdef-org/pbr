@@ -63,7 +63,8 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 	}
 
 	function table_entry(line) {
-		return match(line, /^\s*([0-9]+)\s+([^#\s]+)\s*(#.*)?$/);
+		// [:space:], not \s: inside brackets ucode reads \s as the letter s.
+		return match(line, /^\s*([0-9]+)\s+([^#[:space:]]+)\s*(#.*)?$/);
 	}
 
 	// Keep comments, blank lines, and mappings belonging to other services.

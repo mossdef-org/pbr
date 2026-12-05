@@ -1,0 +1,23 @@
+Stale routing table names are removed whatever letters they contain. The
+line parser excluded the letter s ([^#\s] in a ucode regex), so a name
+like pbr_wg_se or pbr_vpn_us was never recognised: stop left it behind and
+every start added another one.
+
+-- Testcase --
+import create_pbr from 'pbr';
+
+let path = '/etc/iproute2/rt_tables';
+let prefix = '# custom pbr_note\n42 custom\n255 local\n';
+global.mocklib.capture(path, prefix + '288 pbr_wg_se\n289 pbr_vpn_us\n290 pbr_s\n');
+create_pbr().start_service(['on_reload']);
+let content = global.mocklib.read_captured(path);
+assert(index(content, prefix) == 0);
+for (let name in ['pbr_wg_se', 'pbr_vpn_us', 'pbr_s'])
+	assert(!match(content, regexp('(^|\n)[0-9]+ ' + name + '\n')), name + ' left behind');
+assert(index(content, 'pbr_wan') >= 0);
+print("ok\n");
+-- End --
+
+-- Expect stdout --
+ok
+-- End --
