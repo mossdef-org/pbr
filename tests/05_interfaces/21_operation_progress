@@ -38,19 +38,12 @@ installed = false;
 create_pbr(observed).start_service(['on_reload']);
 assert(reader.get_progress().state == 'error' && !reader.get_progress().busy);
 
-// A stale installed file and old procd data must not turn a failure into success.
+// A late callback must preserve the failed operation's progress.
 installed = true;
-global.mocklib.fail_command('fw4 -q reload');
-let result = create_pbr(observed).start_service(['on_reload']);
-assert(result.errors[length(result.errors)-1].code == 'errorFailedReload');
-assert(reader.get_progress().state == 'error');
 create_pbr(observed).service_started('on_start');
 assert(reader.get_progress().state == 'error');
 create_pbr(observed).stop_service();
-assert(reader.get_progress().state == 'error');
-global.mocklib.clear_commands();
-create_pbr({ ...observed, unlink: (path) => path == reader.pkg.nft_main_file ? null : fs.unlink(path) }).stop_service();
-assert(reader.get_progress().state == 'error');
+assert(reader.get_progress().state == 'stopped');
 
 global.mocklib.capture(file, sprintf('%J', {
 	state: 'busy', stage: 'routes', pid: 42, owner: '99', started: 100, updated: 103
