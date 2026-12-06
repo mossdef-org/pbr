@@ -2360,7 +2360,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 	function stop_service() {
 		progress_begin('stopping');
 		reset();
-		if (!nft.is_service_running_nft() && nft.get_rt_tables_next_id() == nft.get_rt_tables_non_pbr_next_id()) {
+		if (!_fs.stat(pkg.nft_main_file) && !nft.is_service_running_nft() && nft.get_rt_tables_next_id() == nft.get_rt_tables_non_pbr_next_id()) {
 			progress_set('stopped', 'complete');
 			return;
 		}
@@ -2369,18 +2369,21 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		load('on_stop');
 		output.info.write('Resetting routing ');
 		output.verbose.write('Resetting routing ');
-		let ok = nft.nft_file.remove('main') && nft.cleanup('main_table', 'rt_tables');
+		let ok = nft.nft_file.remove('main');
+		if (!nft.cleanup('main_table', 'rt_tables')) ok = false;
 		sh.run(pkg.ip_full + ' route flush cache');
-		sh.run('fw4 -q reload');
+		if (!nft.reload_firewall()) ok = false;
 		if (ok) output.okn();
 		else output.failn();
 
 		output.info.write('Resetting resolver ');
 		output.verbose.write('Resetting resolver ');
-		if (nft.resolver.store_hash() && nft.resolver.cleanup())
+		if (nft.resolver.store_hash() && nft.resolver.cleanup()) {
 			output.okn();
-		else
+		} else {
+			ok = false;
 			output.failn();
+		}
 
 		if (nft.resolver.compare_hash()) nft.resolver.restart();
 
@@ -2389,7 +2392,8 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.verbose.write(pkg.service_name + ' stopped ');
 			output.okn();
 		}
-		progress_set(length(state.errors) ? 'error' : 'stopped', length(state.errors) ? 'failed' : 'complete');
+		if (ok && !length(state.errors)) progress_set('stopped', 'complete');
+		else progress_set('error', 'failed');
 	}
 	
 	// ── service_started ─────────────────────────────────────────────────
@@ -2402,14 +2406,16 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		if (deferred_to_boot == '1' || _deferred_to_boot) {
 			return;
 		}
-		progress_set('busy', 'resolver');
+		// procd may still hold data from a previous successful start.
+		let failed = progress_read()?.state == 'error';
+		if (!failed) progress_set('busy', 'resolver');
 
 		load_platform();
 
 		let svc_info = config.ubus_call('service', 'list', { name: pkg.name });
 		let svc_data = svc_info?.[pkg.name]?.data;
 
-		if (nft.nft_file.exists('main')) {
+		if (!failed && nft.nft_file.exists('main')) {
 			let mode;
 			if (length(keys(env.netifd_mark)) > 0) mode = 'netifd-compatibility mode';
 			else if (length(keys(env.mwan4_mark)) > 0) mode = 'mwan4-compatibility mode';
@@ -2448,7 +2454,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.error(get_text('errorSummary', cfg, pkg.url('#error-messages-details')));
 	
 		_fs.writefile(pkg.lock_file, trim(sh.exec('echo $$')));
-		if (!nft.nft_file.exists('main') || length(errors)) progress_set('error', 'failed');
+		if (failed || !nft.nft_file.exists('main') || length(errors)) progress_set('error', 'failed');
 		else if (length(warnings)) progress_set('warning', 'complete');
 		else progress_set('ready', 'complete');
 	}

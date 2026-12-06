@@ -89,6 +89,7 @@ function get_text(code, cfg, ...args) {
 		errorInterfacePriorityExhausted:       sprintf("No IP rule priority left to allocate for '%s'", a1),
 		errorFailedToResolve:                  sprintf("Failed to resolve '%s'", a1),
 		errorInvalidOVPNConfig:                sprintf("Invalid OpenVPN config for '%s' interface", a1),
+		errorNftMainFileDelete:                sprintf("Failed to remove fw4 nft file '%s'", a1),
 		errorNftMainFileInstall:               sprintf("Failed to install fw4 nft file '%s'", a1),
 		errorTryFailed:                        sprintf("Command failed: %s", a1),
 		errorDownloadUrlNoHttps:               sprintf("Failed to download '%s', HTTPS is not supported", a1),

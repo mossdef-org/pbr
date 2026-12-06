@@ -310,7 +310,10 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 		case 'main':
 			nft_lines = [];
 			unlink(pkg.nft_temp_file);
-			unlink(pkg.nft_main_file);
+			if (stat(pkg.nft_main_file) && !unlink(pkg.nft_main_file)) {
+				push(state.errors, { code: 'errorNftMainFileDelete', info: pkg.nft_main_file });
+				return false;
+			}
 			break;
 		case 'netifd':
 			output.info.write('Removing fw4 netifd nft file ');
@@ -345,6 +348,12 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 		return '#!/usr/sbin/nft -f\n\n' + join('\n', nft_lines) + '\n';
 	};
 
+	function reload_firewall() {
+		if (sh.run('fw4 -q reload') == 0) return true;
+		push(state.errors, { code: 'errorFailedReload', info: 'fw4' });
+		return false;
+	}
+
 	nft_file.apply = function(target) {
 		switch (target) {
 		case 'main': {
@@ -356,13 +365,14 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 			output.verbose.write('Installing fw4 nft file ');
 			if (nft_call('-c', '-f', pkg.nft_temp_file) &&
 				sh.run('cp -f ' + sh.quote(pkg.nft_temp_file) + ' ' + sh.quote(pkg.nft_main_file)) == 0) {
-				output.okn();
-				sh.run('fw4 -q reload');
-				return true;
+				let ok = reload_firewall();
+				if (ok) output.okn();
+				else output.failn();
+				return ok;
 			} else {
 				push(state.errors, { code: 'errorNftMainFileInstall', info: pkg.nft_temp_file });
 				output.failn();
-				sh.run('fw4 -q reload');
+				reload_firewall();
 				return false;
 			}
 		}
@@ -1295,7 +1305,7 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 		ipv4_leases_to_nftset, ipv6_leases_to_nftset,
 		nft_add, nft4, nft6, nft_call, nft_check_element,
 		ensure_mark_chain,
-		nft_file,
+		nft_file, reload_firewall,
 		get_set_name, nftset,
 		cleanup,
 		resolver,

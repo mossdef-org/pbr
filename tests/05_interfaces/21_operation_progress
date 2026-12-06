@@ -6,6 +6,11 @@ import create_pbr from 'pbr';
 let reader = create_pbr();
 let file = reader.pkg.progress_file;
 assert(reader.get_progress().state == 'unknown');
+let fields = [];
+for (let i = 4; i <= 21; i++) push(fields, '0');
+global.mocklib.capture('/proc/self/stat', '42 (pbr worker) S ' + join(' ', fields) + ' 99');
+global.mocklib.capture('/proc/42/stat', '42 (pbr worker) S ' + join(' ', fields) + ' 99');
+global.mocklib.capture('/proc/uptime', '110.25 98.00');
 let stages = [];
 let fs = require('fs');
 // Model the installed ruleset: the mock shell records cp without running it.
@@ -13,8 +18,12 @@ let installed = true;
 let observed = { ...fs, stat: (path) => path == reader.pkg.nft_main_file
 	? (installed ? { size: 12, type: 'file' } : null) : fs.stat(path), rename: (from, to) => {
 	let ok = fs.rename(from, to);
-	if (ok && to == file)
-		push(stages, json(fs.readfile(to)).stage);
+	if (ok && to == file) {
+		let p = reader.get_progress();
+		assert(p.stage != 'interrupted');
+		assert(p.busy == !(p.stage in ['complete', 'failed']));
+		push(stages, p.stage);
+	}
 	return ok;
 } };
 
@@ -29,10 +38,20 @@ installed = false;
 create_pbr(observed).start_service(['on_reload']);
 assert(reader.get_progress().state == 'error' && !reader.get_progress().busy);
 
-let fields = [];
-for (let i = 4; i <= 21; i++) push(fields, '0');
-global.mocklib.capture('/proc/42/stat', '42 (pbr worker) S ' + join(' ', fields) + ' 99');
-global.mocklib.capture('/proc/uptime', '110.25 98.00');
+// A stale installed file and old procd data must not turn a failure into success.
+installed = true;
+global.mocklib.fail_command('fw4 -q reload');
+let result = create_pbr(observed).start_service(['on_reload']);
+assert(result.errors[length(result.errors)-1].code == 'errorFailedReload');
+assert(reader.get_progress().state == 'error');
+create_pbr(observed).service_started('on_start');
+assert(reader.get_progress().state == 'error');
+create_pbr(observed).stop_service();
+assert(reader.get_progress().state == 'error');
+global.mocklib.clear_commands();
+create_pbr({ ...observed, unlink: (path) => path == reader.pkg.nft_main_file ? null : fs.unlink(path) }).stop_service();
+assert(reader.get_progress().state == 'error');
+
 global.mocklib.capture(file, sprintf('%J', {
 	state: 'busy', stage: 'routes', pid: 42, owner: '99', started: 100, updated: 103
 }));
