@@ -1,0 +1,19 @@
+A failed firewall reload must be visible to the caller even when the nft
+include passed validation and was copied successfully.
+
+-- Testcase --
+import create_pbr from 'pbr';
+
+let errors = () => filter(create_pbr().start_service(['on_reload']).errors,
+	e => e.code == 'errorFailedReload' && e.info == 'fw4');
+
+assert(!length(errors()));
+assert(global.mocklib.has_command('fw4 -q reload'));
+global.mocklib.fail_command('fw4 -q reload');
+assert(length(errors()) == 1);
+print("ok\n");
+-- End --
+
+-- Expect stdout --
+ok
+-- End --
