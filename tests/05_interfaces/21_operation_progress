@@ -1,0 +1,47 @@
+Progress is readable by a new process after reload, without a service_started callback.
+
+-- Testcase --
+import create_pbr from 'pbr';
+
+let reader = create_pbr();
+let file = reader.pkg.progress_file;
+assert(reader.get_progress().state == 'unknown');
+let stages = [];
+let fs = require('fs');
+// Model the installed ruleset: the mock shell records cp without running it.
+let installed = true;
+let observed = { ...fs, stat: (path) => path == reader.pkg.nft_main_file
+	? (installed ? { size: 12, type: 'file' } : null) : fs.stat(path), rename: (from, to) => {
+	let ok = fs.rename(from, to);
+	if (ok && to == file)
+		push(stages, json(fs.readfile(to)).stage);
+	return ok;
+} };
+
+create_pbr(observed).start_service(['on_reload']);
+let done = reader.get_progress();
+
+assert(stages[0] == 'preparing' && index(stages, 'routes') >= 0);
+assert(index(stages, 'nftables') >= 0 && stages[length(stages) - 1] == 'complete');
+assert(!done.busy && (done.state == 'ready' || done.state == 'warning'));
+
+installed = false;
+create_pbr(observed).start_service(['on_reload']);
+assert(reader.get_progress().state == 'error' && !reader.get_progress().busy);
+
+let fields = [];
+for (let i = 4; i <= 21; i++) push(fields, '0');
+global.mocklib.capture('/proc/42/stat', '42 (pbr worker) S ' + join(' ', fields) + ' 99');
+global.mocklib.capture('/proc/uptime', '110.25 98.00');
+global.mocklib.capture(file, sprintf('%J', {
+	state: 'busy', stage: 'routes', pid: 42, owner: '99', started: 100, updated: 103
+}));
+assert(reader.get_progress().busy && reader.get_progress().elapsed == 10);
+global.mocklib.delete_captured('/proc/42/stat');
+assert(!reader.get_progress().busy && reader.get_progress().stage == 'interrupted');
+print("ok\n");
+-- End --
+
+-- Expect stdout --
+ok
+-- End --

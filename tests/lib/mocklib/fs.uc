@@ -47,6 +47,13 @@ return {
 		return limit ? substr(mock, 0, limit) : mock;
 	},
 
+	rename: function(from, to) {
+		if (!mocklib.has_captured(from)) return null;
+		mocklib.capture(to, mocklib.read_captured(from));
+		mocklib.delete_captured(from);
+		return true;
+	},
+
 	writefile: function(path, data) {
 		mocklib.capture(path, data);
 		mocklib.trace_call("fs", "writefile", { path, length: length(data) });
@@ -147,7 +154,7 @@ return {
 					mocklib.capture(path, data);
 					return length(data);
 				},
-				close: function() {},
+				close: function() { return true; },
 				read: function() { return ''; },
 				error: function() { return null; }
 			};

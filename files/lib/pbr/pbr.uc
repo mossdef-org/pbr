@@ -60,6 +60,73 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 	let _loaded = false;
 	let _deferred_to_boot = false;
 	let _env_check_failed = false;
+	let progress_started = null;
+	let progress_pid = 0;
+	let progress_owner = '';
+
+	function proc_identity(path) {
+		let raw = trim(_fs.readfile(path) || '');
+		let m = match(raw, /^(\d+)\s+\(.*\)\s+\S\s+(.*)$/);
+		if (!m) return null;
+		// Field 22 (starttime) distinguishes a worker from a reused PID.
+		let rest = split(m[2], /\s+/);
+		return length(rest) > 18 ? { pid: +m[1], owner: rest[18] } : null;
+	}
+
+	function uptime_seconds() {
+		return int(split(trim(_fs.readfile('/proc/uptime') || '0'), /\s+/)[0]);
+	}
+
+	function progress_read() {
+		let raw = _fs.readfile(pkg.progress_file);
+		if (!raw) return null;
+		try { return json(raw); } catch (e) { return null; }
+	}
+
+	function progress_set(state_name, stage) {
+		if (progress_started == null) {
+			let old = progress_read();
+			progress_started = +(old?.started ?? uptime_seconds());
+			let self = proc_identity('/proc/self/stat');
+			progress_pid = self?.pid || 0;
+			progress_owner = self?.owner || '';
+		}
+		let data = {
+			state: state_name, stage: stage, pid: progress_pid,
+			owner: progress_owner, started: progress_started, updated: uptime_seconds(),
+		};
+		let tmp = pkg.progress_file + '.' + progress_pid;
+		let f = _fs.open(tmp, 'w', 0600);
+		if (!f) return;
+		let content = sprintf('%J\n', data);
+		let written = f.write(content);
+		let closed = f.close();
+		if (written != length(content) || !closed || !_fs.rename(tmp, pkg.progress_file))
+			_fs.unlink(tmp);
+	}
+
+	function progress_begin(stage) {
+		let self = proc_identity('/proc/self/stat');
+		progress_started = uptime_seconds();
+		progress_pid = self?.pid || 0;
+		progress_owner = self?.owner || '';
+		progress_set('busy', stage);
+	}
+
+	function get_progress() {
+		let p = progress_read() || { state: 'unknown', stage: 'idle', started: 0, updated: 0 };
+		let now = uptime_seconds();
+		if (p.state == 'busy') {
+			let live = p.pid ? proc_identity('/proc/' + p.pid + '/stat') : null;
+			if (!live || live.owner != p.owner) {
+				p.state = 'error';
+				p.stage = 'interrupted';
+			} else p.updated = now;
+		}
+		let elapsed = +(p.updated || 0) - +(p.started || 0);
+		return { state: p.state || 'unknown', stage: p.stage || 'idle',
+			elapsed: elapsed > 0 ? elapsed : 0, busy: p.state == 'busy' };
+	}
 
 	// ── Interface Registry Helpers ──────────────────────────────────────
 	
@@ -2012,9 +2079,11 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		let reloaded_iface = (args && args[1]) || null;
 	
 		if (param == 'on_boot') return null;
+		progress_begin('preparing');
 
 		reset();
 		if (!load(param)) {
+			progress_set('error', 'failed');
 			// A failed environment check: hand its errors to procd, so that
 			// service_started(), status and the WebUI can say what is wrong
 			// (null left them in state.errors only), and keep the boot-mode
@@ -2050,6 +2119,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.failn();
 			output.warning(get_text('warningUplinkDown', cfg));
 			_deferred_to_boot = true;
+			progress_set('waiting', 'uplink');
 			// Return a partial result so the wrapper can still emit
 			// _pbr_ifaces_triggers and skip the per-instance data block,
 			// preserving procd's existing data instead of wiping it.
@@ -2078,8 +2148,10 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			service_start_trigger = 'on_start';
 		}
 	
-		if (reloaded_iface && !net.is_supported_interface(reloaded_iface))
+		if (reloaded_iface && !net.is_supported_interface(reloaded_iface)) {
+			progress_set('idle', 'skipped');
 			return null;
+		}
 	
 		let ubus_errors = config.ubus_call('service', 'list', { name: pkg.name });
 		let svc_data = ubus_errors?.[pkg.name]?.data;
@@ -2096,6 +2168,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 	
 		switch (service_start_trigger) {
 		case 'on_interface_reload':
+			progress_set('busy', 'routes');
 			nft.resolver.store_hash();
 			output.okn();
 			output.info.write('Reloading Interface: ' + reloaded_iface + ' ');
@@ -2109,6 +2182,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			break;
 	
 		default:
+			progress_set('busy', 'routes');
 			nft.resolver.store_hash();
 			nft.resolver.configure();
 			// Only the ip-rule/rt_tables state needs tearing down here. The nft
@@ -2143,6 +2217,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.info.newline();
 	
 			if (net.is_config_enabled('policy')) {
+				progress_set('busy', 'policies');
 				output.info.write('Processing policies ');
 				start_time = time();
 				config.uci_ctx(pkg.name, true).foreach(pkg.name, 'policy', function(s) {
@@ -2157,6 +2232,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			}
 	
 			if (net.is_config_enabled('dns_policy')) {
+				progress_set('busy', 'dns');
 				output.info.write('Processing dns policies ');
 				start_time = time();
 				config.uci_ctx(pkg.name, true).foreach(pkg.name, 'dns_policy', function(s) {
@@ -2170,6 +2246,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			}
 	
 			if (net.is_config_enabled('include') || stat('/etc/' + pkg.name + '.d/')?.type == 'directory') {
+				progress_set('busy', 'includes');
 				config.uci_ctx('network').foreach('network', 'interface', function(s) {
 					interface_process.create_user_set(s['.name']);
 				});
@@ -2192,6 +2269,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 				output.info.newline();
 			}
 	
+			progress_set('busy', 'nftables');
 			start_time = time();
 			let nft_applied = nft.nft_file.apply('main');
 			end_time = time();
@@ -2269,15 +2347,23 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		};
 		if (gw_summary)
 			result.status.gateways = gw_summary;
+		if (!nft.nft_file.exists('main') || length(state.errors))
+			progress_set('error', 'failed');
+		else if (length(state.warnings))
+			progress_set('warning', 'complete');
+		else progress_set('ready', 'complete');
 		return result;
 	}
 	
 	// ── stop_service ────────────────────────────────────────────────────
 	
 	function stop_service() {
+		progress_begin('stopping');
 		reset();
-		if (!nft.is_service_running_nft() && nft.get_rt_tables_next_id() == nft.get_rt_tables_non_pbr_next_id())
+		if (!nft.is_service_running_nft() && nft.get_rt_tables_next_id() == nft.get_rt_tables_non_pbr_next_id()) {
+			progress_set('stopped', 'complete');
 			return;
+		}
 	
 		_fs.unlink(pkg.lock_file);
 		load('on_stop');
@@ -2303,6 +2389,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.verbose.write(pkg.service_name + ' stopped ');
 			output.okn();
 		}
+		progress_set(length(state.errors) ? 'error' : 'stopped', length(state.errors) ? 'failed' : 'complete');
 	}
 	
 	// ── service_started ─────────────────────────────────────────────────
@@ -2315,6 +2402,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		if (deferred_to_boot == '1' || _deferred_to_boot) {
 			return;
 		}
+		progress_set('busy', 'resolver');
 
 		load_platform();
 
@@ -2357,6 +2445,9 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.error(get_text('errorSummary', cfg, pkg.url('#error-messages-details')));
 	
 		_fs.writefile(pkg.lock_file, trim(sh.exec('echo $$')));
+		if (!nft.nft_file.exists('main') || length(errors)) progress_set('error', 'failed');
+		else if (length(warnings)) progress_set('warning', 'complete');
+		else progress_set('ready', 'complete');
 	}
 	
 	// ── emit_procd_shell ────────────────────────────────────────────────
@@ -2733,6 +2824,7 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		get_init_list,
 		get_platform_support,
 		get_supported_interfaces,
+		get_progress,
 		service_started,
 		emit_procd_shell,
 		forwarding,

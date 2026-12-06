@@ -23,6 +23,10 @@ case 'stop_service':
 	pbr.stop_service();
 	break;
 
+case 'progress':
+	printf('%J\n', pbr.get_progress());
+	break;
+
 case 'status_service':
 	pbr.status_service(ARGV);
 	break;

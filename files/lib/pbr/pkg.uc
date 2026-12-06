@@ -13,6 +13,7 @@ const pkg = {
 	config_file: '/etc/config/pbr',
 	debug_file: '/var/run/pbr.debug',
 	lock_file: '/var/run/pbr.lock',
+	progress_file: '/var/run/pbr.progress.json',
 	dnsmasq_file: '/var/run/pbr.dnsmasq',
 	mwan4_nft_prefix: 'mwan4',
 	nft_temp_file: '/var/run/pbr.nft',

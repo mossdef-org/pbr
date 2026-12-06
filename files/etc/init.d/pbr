@@ -11,13 +11,14 @@ if type extra_command 1>/dev/null 2>&1; then
 	extra_command 'enable_forward' "Enables forwarding from LAN > WAN, can be used if the router is stuck in Disabled state"
 	extra_command 'netifd' "Netifd extensions operations"
 	extra_command 'on_interface_reload' "Run service on indicated interface reload"
+	extra_command 'progress' "Displays the current operation state and stage as JSON"
 	extra_command 'status' "Displays current routing mode and nft file paths
 		Use '-d' option for detailed diagnostic output"
 	extra_command 'support' "Show diagnostic info and mask sensitive data"
 	extra_command 'version' "Show version information"
 else
 # shellcheck disable=SC2034
-	EXTRA_COMMANDS='help netifd on_interface_reload status version'
+	EXTRA_COMMANDS='help netifd on_interface_reload progress status version'
 # shellcheck disable=SC2034
 	EXTRA_HELP="
 \tstatus\tDisplays current routing mode and nft file paths
@@ -36,6 +37,8 @@ readonly _ucode="ucode -S -L /lib/${packageName} -L /lib/mwan4 /lib/${packageNam
 . "${IPKG_INSTROOT}/lib/functions/network.sh"
 # shellcheck disable=SC1091
 . "${IPKG_INSTROOT}/usr/share/libubox/jshn.sh"
+
+progress() { $_ucode progress; }
 
 stop_forward() { $_ucode stop_forward; }
 enable_forward() { $_ucode enable_forward; }
