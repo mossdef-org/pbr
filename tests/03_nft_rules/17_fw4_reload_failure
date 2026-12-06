@@ -1,5 +1,6 @@
-A failed firewall reload must be visible to the caller even when the nft
-include passed validation and was copied successfully.
+When the fw4 firewall is not loaded, fw4 -q reload exits with an error.
+PBR must report that exit status after copying its nft include. The mock
+models the command's status, not nft parsing or firewall4 internals.
 
 -- Testcase --
 import create_pbr from 'pbr';
