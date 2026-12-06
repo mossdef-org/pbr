@@ -2326,7 +2326,10 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			if (length(keys(env.netifd_mark)) > 0) mode = 'netifd-compatibility mode';
 			else if (length(keys(env.mwan4_mark)) > 0) mode = 'mwan4-compatibility mode';
 			else mode = 'dynamic routing tables mode';
-			output.print(pkg.service_name + ' started in ' + mode + '.\\n');
+			let completion = param == 'on_interface_reload'
+				? ' interface event handled in '
+				: ' started in ';
+			output.print(pkg.service_name + completion + mode + '.\\n');
 			let gw_summary = svc_data?.status?.gateways;
 			if (gw_summary)
 				output.verbose.write(pkg.service_name + ' is monitoring interfaces:\\n' + gw_summary + '\\n');

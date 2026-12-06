@@ -1,0 +1,27 @@
+Interface events and service starts report distinct successful completions.
+
+-- Testcase --
+import create_pbr from 'pbr';
+
+let pbr = create_pbr();
+global.mocklib.capture(pbr.pkg.nft_main_file, '# installed');
+let messages = [];
+let system_call = global.system;
+global.system = function(cmd, timeout) {
+	push(messages, type(cmd) == 'array' ? join(' ', cmd) : '' + cmd);
+	return system_call(cmd, timeout);
+};
+
+for (let action in ['on_interface_reload', 'on_start', 'on_reload']) {
+	messages = [];
+	pbr.service_started(action);
+	let log = join('\n', messages);
+	assert((index(log, ' interface event handled in ') >= 0) == (action == 'on_interface_reload'));
+	assert((index(log, ' started in ') >= 0) == (action != 'on_interface_reload'));
+}
+print("ok\n");
+-- End --
+
+-- Expect stdout --
+ok
+-- End --
