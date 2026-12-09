@@ -1,0 +1,20 @@
+When the fw4 firewall is not loaded, fw4 -q reload exits with an error.
+PBR must report that exit status after copying its nft include. The mock
+models the command's status, not nft parsing or firewall4 internals.
+
+-- Testcase --
+import create_pbr from 'pbr';
+
+let errors = () => filter(create_pbr().start_service(['on_reload']).errors,
+	e => e.code == 'errorFailedReload' && e.info == 'fw4');
+
+assert(!length(errors()));
+assert(global.mocklib.has_command('fw4 -q reload'));
+global.mocklib.fail_command('fw4 -q reload');
+assert(length(errors()) == 1);
+print("ok\n");
+-- End --
+
+-- Expect stdout --
+ok
+-- End --

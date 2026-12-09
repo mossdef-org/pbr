@@ -356,8 +356,12 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 			output.verbose.write('Installing fw4 nft file ');
 			if (nft_call('-c', '-f', pkg.nft_temp_file) &&
 				sh.run('cp -f ' + sh.quote(pkg.nft_temp_file) + ' ' + sh.quote(pkg.nft_main_file)) == 0) {
+				if (sh.run('fw4 -q reload') != 0) {
+					push(state.errors, { code: 'errorFailedReload', info: 'fw4' });
+					output.failn();
+					return false;
+				}
 				output.okn();
-				sh.run('fw4 -q reload');
 				return true;
 			} else {
 				push(state.errors, { code: 'errorNftMainFileInstall', info: pkg.nft_temp_file });
