@@ -1,0 +1,142 @@
+Testing masked IPv6 entries: fw4's `::1234/-64` and `::1234/<mask>` forms.
+
+They name a LAN host by the low bits of its address, so a policy keeps working
+when the ISP hands out a new prefix. Only some bits count, so they cannot be set
+elements (nft rejects `ip6 saddr { ::1234/-64 }`, and with it the whole file).
+nft looks the masked address up in a set instead: `ip6 saddr & <mask> { ... }`.
+nft has no OR inside a rule, so entries share a rule only when they share the
+mask; exclusions are AND terms and ride on the policy's other rules. Anything
+else with a ':' that is no IPv6 address, prefix or range is now an unknown entry
+instead of breaking every policy.
+
+-- Testcase --
+import create_pbr from 'pbr';
+let pbr = create_pbr();
+let result = pbr.start_service(['on_start']);
+let nft = global.mocklib.read_captured('/var/run/pbr.nft') || '';
+let lines = split(nft, '\n');
+let rules_for = (c) => filter(lines, l => index(l, ' rule ') >= 0 && index(l, '"' + c + '"') >= 0);
+let has = (rules, needle) => length(filter(rules, l => index(l, needle) >= 0));
+let unknown = (info) => length(filter(result.errors || [],
+	e => e.code == 'errorPolicyProcessUnknownEntry' && '' + e.info == info));
+let M64 = '& ::ffff:ffff:ffff:ffff ', M80 = '& ::ffff:ffff:ffff ';
+
+let checks = [];
+let hosts = rules_for('Hosts');
+push(checks,
+	['hosts: one rule per mask', length(hosts) == 2],
+	['hosts: /-64, a full address and the mask form share a rule',
+		has(hosts, 'ip6 saddr ' + M64 + '{ ::1234, ::5678, ::9 }') == 1],
+	['hosts: /-80 (low 48 bits, as fw4) has its own rule', has(hosts, 'ip6 saddr ' + M80 + '{ ::a:0 }') == 1],
+	['hosts: no IPv4 rule', has(hosts, 'ip saddr') == 0],
+	['hosts: no masked entry inside a plain set', index(nft, '/-') < 0 && index(nft, '/::') < 0]);
+let dest = rules_for('HostDest');
+push(checks, ['dest: daddr lookup', length(dest) == 1 && has(dest, 'ip6 daddr ' + M64 + '{ ::53 }') == 1]);
+let neg = rules_for('HostNeg');
+push(checks,
+	['neg: one rule', length(neg) == 1],
+	['neg: positive prefix kept', has(neg, 'ip6 saddr { 2001:db8:1::/48 }') == 1],
+	['neg: exclusions per mask, AND terms',
+		has(neg, 'ip6 saddr ' + M64 + '!= { ::bad, ::bad2 }') == 1 &&
+		has(neg, 'ip6 saddr ' + M80 + '!= { ::c:0 }') == 1]);
+let mixed = rules_for('HostMixed');
+push(checks,
+	['mixed: three groups, three rules', length(mixed) == 3],
+	['mixed: masked rule', has(mixed, 'ip6 saddr ' + M64 + '{ ::1234 }') == 1],
+	['mixed: plain IPv6 rule', has(mixed, 'ip6 saddr { 2001:db8:9::/64 }') == 1],
+	['mixed: IPv4 rule', has(mixed, 'ip saddr { 192.168.1.5 }') == 1]);
+push(checks, ['masked src x IPv4 dest: no rule', length(rules_for('HostSrcV4Dest')) == 0]);
+push(checks,
+	['abc:def: no rule, reported', length(rules_for('BadColon')) == 0 && unknown('BadColon: abc:def') == 1],
+	['/-0: no rule, reported', length(rules_for('BadZeroMask')) == 0 && unknown('BadZeroMask: ::1234/-0') == 1],
+	['mixed bad: good entry kept', has(rules_for('MixedBad'), 'ip6 saddr ' + M64 + '{ ::1234 }') == 1],
+	['mixed bad: /129 reported, not written', unknown('MixedBad: 2001:db8::/129') == 1 && index(nft, '/129') < 0]);
+let dns = rules_for('DnsHost');
+push(checks,
+	['dns: masked source on the IPv6 rules', length(dns) > 0 &&
+		has(dns, 'ip6 saddr ' + M64 + '{ ::1234, ::99 }') == length(dns)],
+	['dns: no IPv4 rule', has(dns, 'meta nfproto ipv4') == 0]);
+let devneg = rules_for('DevNeg');
+push(checks,
+	['dev + masked exclusion: a copy per family, pinned', length(devneg) == 2 &&
+		has(devneg, 'meta nfproto ipv4') == 1 && has(devneg, 'meta nfproto ipv6') == 1],
+	['dev + masked exclusion: only the IPv6 copy excludes',
+		has(filter(devneg, l => index(l, 'meta nfproto ipv6') >= 0), 'ip6 saddr ' + M64 + '!= { ::bad }') == 1 &&
+		has(filter(devneg, l => index(l, 'meta nfproto ipv4') >= 0), 'ip6 saddr') == 0]);
+let dns2 = rules_for('DnsTwoMasks');
+push(checks,
+	['dns two masks: a rule per mask and protocol', length(dns2) == 4 &&
+		has(dns2, 'ip6 saddr ' + M64 + '{ ::1 }') == 2 && has(dns2, 'ip6 saddr ' + M80 + '{ ::2:0 }') == 2],
+	['dns two masks: every rule carries the exclusion', has(dns2, 'ip6 saddr ' + M64 + '!= { ::bad }') == 4]);
+push(checks, ['no other errors', length(filter(result.errors || [],
+	e => e.code != 'errorPolicyProcessUnknownEntry')) == 0]);
+
+let pass = 0, fail = 0;
+for (let c in checks) {
+	if (c[1]) pass++;
+	else { fail++; printf("FAIL: %s\n", c[0]); }
+}
+printf("ipv6_host_mask: %d/%d passed\n", pass, pass + fail);
+-- End --
+
+-- Expect stdout --
+ipv6_host_mask: 25/25 passed
+-- End --
+
+-- File fs/stat~_sys_class_net_br-lan.json --
+{ "type": "link" }
+-- End --
+
+-- File uci/pbr.json --
+{
+	"pbr": [
+		{
+			".name": "config",
+			"enabled": "1",
+			"fw_mask": "00ff0000",
+			"ipv6_enabled": "1",
+			"resolver_set": "dnsmasq.nftset",
+			"strict_enforcement": "1",
+			"uplink_interface": "wan",
+			"uplink_interface6": "wan6",
+			"uplink_ip_rules_priority": "30000",
+			"uplink_mark": "00010000",
+			"verbosity": "2",
+			"lan_device": ["br-lan"],
+			"resolver_instance": ["*"],
+			"debug_performance": "0",
+			"nft_set_auto_merge": "1",
+			"nft_set_flags_interval": "1",
+			"nft_set_flags_timeout": "0",
+			"nft_set_policy": "performance",
+			"ignored_interface": ["vpnserver"]
+		}
+	],
+	"policy": [
+		{ ".name": "h1", "name": "Hosts", "enabled": "1", "interface": "wan",
+		  "src_addr": "::1234/-64 2001:db8:1:2::5678/-64 ::9/::ffff:ffff:ffff:ffff ::a:0/-80" },
+		{ ".name": "h2", "name": "HostDest", "enabled": "1", "interface": "wan",
+		  "dest_addr": "::53/-64" },
+		{ ".name": "h3", "name": "HostNeg", "enabled": "1", "interface": "wan",
+		  "src_addr": "2001:db8:1::/48 !::bad/-64 !::bad2/-64 !::c:0/-80" },
+		{ ".name": "h4", "name": "HostMixed", "enabled": "1", "interface": "wan",
+		  "src_addr": "192.168.1.5 ::1234/-64 2001:db8:9::/64" },
+		{ ".name": "h5", "name": "HostSrcV4Dest", "enabled": "1", "interface": "wan",
+		  "src_addr": "::1234/-64", "dest_addr": "203.0.113.7" },
+		{ ".name": "h6", "name": "BadColon", "enabled": "1", "interface": "wan",
+		  "src_addr": "abc:def" },
+		{ ".name": "h7", "name": "BadZeroMask", "enabled": "1", "interface": "wan",
+		  "src_addr": "::1234/-0" },
+		{ ".name": "h8", "name": "MixedBad", "enabled": "1", "interface": "wan",
+		  "src_addr": "::1234/-64 2001:db8::/129" },
+		{ ".name": "h9", "name": "DevNeg", "enabled": "1", "interface": "wan",
+		  "src_addr": "@br-lan !::bad/-64" }
+	],
+	"dns_policy": [
+		{ ".name": "d1", "name": "DnsHost", "enabled": "1",
+		  "src_addr": "::1234/-64 ::99/-64", "dest_dns": "2606:4700:4700::1111" },
+		{ ".name": "d2", "name": "DnsTwoMasks", "enabled": "1",
+		  "src_addr": "::1/-64 ::2:0/-80 !::bad/-64", "dest_dns": "2606:4700:4700::1111" }
+	]
+}
+-- End --

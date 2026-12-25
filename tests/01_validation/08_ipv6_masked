@@ -1,0 +1,58 @@
+Testing the IPv6 group checks: is_ipv6_addr() for the plain group and
+parse_ipv6_masked() for fw4's host-portion forms.
+
+is_ipv6() stays a family test (any ':'); the address groups need the real thing,
+because whatever lands in the plain group is written into an `ip6 saddr { }` set
+and one value nft cannot parse fails every policy. The masked forms are
+`addr/-N` and `addr/<mask>`. As in fw4's to_mask(), `/-N` is the inverse of `/N`:
+the first N bits are ignored, so `/-64` keeps the low 64 bits and `/-80` the low
+48. The masks below are fw4's own for each N. The address is masked in both
+forms, and an all-zero mask (`/-128`, `/::`), which would match every address,
+is refused. Brackets are fine in the plain group (nft strips them); a range must
+run low to high, or nft refuses it and the whole file.
+
+-- Testcase --
+import create_validators from 'validators';
+let V = create_validators();
+
+let plain = [ '2001:db8::1', '2001:db8::/32', '::/0', '::1/128', 'FE80::1',
+	'::ffff:192.0.2.1', '2001:db8::1-2001:db8::5', '2001:db8::1-2001:db8::1',
+	'[2001:db8::1]', '[2001:db8::]/32' ];
+let not_plain = [ 'abc:def', 'fe80::1%eth0', '2001:db8::/129', '2001:db8::/048',
+	'2001:db8::/', '2001:db8::1-', '[2001:db8::1', '2001:db8::1]', '2001:db8:::1',
+	'2001:db8::5-2001:db8::1', '::1234/-64',
+	'::1234/::ffff:ffff:ffff:ffff', '1:2:3:4:5:6:7:8:9' ];
+let masked = {
+	'::1234/-64': [ '::1234', '::ffff:ffff:ffff:ffff' ],
+	'2001:db8:1:2::1234/-64': [ '::1234', '::ffff:ffff:ffff:ffff' ],
+	'::1234/::ffff:ffff:ffff:ffff': [ '::1234', '::ffff:ffff:ffff:ffff' ],
+	'2001:db8::a:0/-80': [ '::a:0', '::ffff:ffff:ffff' ],
+	'2001:db8:1:2:3::9/-48': [ '::2:3:0:0:9', '::ffff:ffff:ffff:ffff:ffff' ],
+	'::1:2/-64': [ '::1:2', '::ffff:ffff:ffff:ffff' ],
+	'a001:db8::1/-1': [ '2001:db8::1', '7fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff' ],
+	'2001:db8::3/-127': [ '::1', '::1' ],
+	'::1:1234:5678/::ffff:0:ffff': [ '::1:0:5678', '::ffff:0:ffff' ],
+};
+let not_masked = [ '::1234/-0', '::1234/-128', '::1234/-129', '::1234/-064', '::1234/::', '::1234/64',
+	'::1234', 'abc:def/-64', '::1234/-', '::1234/-64/-64', '1.2.3.4/-8',
+	'::1234/255.255.0.0' ];
+
+let pass = 0, fail = 0;
+function check(what, value, actual, expected) {
+	if (actual == expected) pass++;
+	else { fail++; printf("FAIL: %s(%J) — expected %J, got %J\n", what, value, expected, actual); }
+}
+for (let v in plain) check('is_ipv6_addr', v, V.is_ipv6_addr(v), true);
+for (let v in not_plain) check('is_ipv6_addr', v, V.is_ipv6_addr(v), false);
+for (let v, want in masked) {
+	let p = V.parse_ipv6_masked(v);
+	check('parse_ipv6_masked', v, p ? p.addr + ' & ' + p.mask : null, want[0] + ' & ' + want[1]);
+	check('is_ipv6', v, V.is_ipv6(v), true);
+}
+for (let v in not_masked) check('parse_ipv6_masked', v, V.parse_ipv6_masked(v), null);
+printf("ipv6_masked: %d/%d passed\n", pass, pass + fail);
+-- End --
+
+-- Expect stdout --
+ipv6_masked: 53/53 passed
+-- End --

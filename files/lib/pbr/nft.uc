@@ -1273,6 +1273,26 @@ function create_nft(fs_mod, config, sh, output, pkg, platform, network, V, state
 				param4 = pkg.nft_ipv4_flag + ' ' + addr_dir + ' ' + negation + '{ ' + is4 + ' }';
 				param6 = pkg.nft_ipv6_flag + ' ' + addr_dir + ' ' + negation + '{ ' + is6 + ' }';
 			}
+		} else if (V.is_ipv6_masked(first_val)) {
+			// Only some bits of the address count, so these cannot be set
+			// elements; nft looks the masked address up in a set instead, one
+			// term per mask. Several terms on one rule are AND terms, which is
+			// right for exclusions; a positive group arrives with a single mask
+			// (see split_masked_groups() in pbr.uc).
+			let by_mask = {}, masks = [];
+			for (let v in split(value, /\s+/)) {
+				let p = v ? V.parse_ipv6_masked(v) : null;
+				if (!p) continue;
+				if (!by_mask[p.mask]) { by_mask[p.mask] = []; push(masks, p.mask); }
+				if (index(by_mask[p.mask], p.addr) < 0) push(by_mask[p.mask], p.addr);
+			}
+			let terms = [];
+			for (let m in masks)
+				push(terms, pkg.nft_ipv6_flag + ' ' + addr_dir + ' & ' + m + ' ' + negation +
+					'{ ' + join(', ', by_mask[m]) + ' }');
+			empty4 = true;
+			empty6 = !length(terms);
+			param6 = join(' ', terms);
 		} else {
 			let is4 = '', is6 = '';
 			for (let v in split(value, /\s+/)) {

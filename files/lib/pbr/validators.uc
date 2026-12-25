@@ -30,6 +30,88 @@ function is_ipv6(s) {
 	return index(s, ':') >= 0;
 }
 
+function ipv6_bytes(s) {
+	let a = iptoarr('' + s);
+	return (type(a) == 'array' && length(a) == 16) ? a : null;
+}
+
+// An entry of the plain IPv6 group: an address, a prefix (0-128, no leading
+// zero), either of them in brackets, or a range (low to high), the forms nft
+// takes inside an `ip6 saddr { ... }` set.
+// is_ipv6() above stays a family test (any ':'), as the DNS and family checks
+// use it; anything else with a ':' used to be written into that set and fail
+// the single `nft -c -f`, taking every policy with it.
+function is_ipv6_addr(s) {
+	if (!s) return false;
+	// A literal ']' must open a bracket expression: '\]' inside one ends it.
+	let m = match('' + s, /^(\[)?([^]\/[-]+)(\])?(\/(12[0-8]|1[01][0-9]|[1-9]?[0-9]))?$/);
+	if (m) return (!m[1] == !m[3]) && !!ipv6_bytes(m[2]);
+	m = match('' + s, /^([^]\/[-]+)-([^]\/[-]+)$/);
+	let lo = m ? ipv6_bytes(m[1]) : null, hi = m ? ipv6_bytes(m[2]) : null;
+	if (!lo || !hi) return false;
+	// nft refuses a range whose end lies below its start, and with it the file.
+	for (let i = 0; i < 16; i++)
+		if (lo[i] != hi[i]) return lo[i] < hi[i];
+	return true;
+}
+
+// Hex groups with the longest run of zero groups shortened to '::'. Not
+// arrtoip(): it prints an address whose top 96 bits are zero in the old
+// IPv4-compatible form (`::a:0` as `::0.10.0.0`), and host identifiers under a
+// /-64 or /-80 mask are exactly such addresses.
+function ipv6_text(a) {
+	let g = [];
+	for (let i = 0; i < 16; i += 2) push(g, sprintf('%x', (a[i] << 8) | a[i + 1]));
+	let best = -1, best_len = 1;
+	for (let i = 0; i < 8; i++) {
+		let j = i;
+		while (j < 8 && g[j] == '0') j++;
+		if (j - i > best_len) { best = i; best_len = j - i; }
+		if (j > i) i = j;
+	}
+	if (best < 0) return join(':', g);
+	return join(':', slice(g, 0, best)) + '::' + join(':', slice(g, best + best_len));
+}
+
+// fw4's two forms for "only these bits of the address", used to name a LAN host
+// by its interface identifier so a policy survives a new delegated prefix:
+// `::1234/-64` and `::1234/::ffff:ffff:ffff:ffff` (any mask). As in fw4's
+// to_mask(), `/-N` is the inverse of `/N`: the first N bits are ignored and the
+// low 128-N bits count, so `/-64` keeps the interface identifier and `/-128`
+// would keep nothing.
+// Returns the mask and the address with the mask applied, or null. Unlike fw4,
+// the address is masked for both forms, so a full pasted address works too. An
+// all-zero mask would match every address and is refused.
+function parse_ipv6_masked(s) {
+	if (!s) return null;
+	let m = match('' + s, /^([^\/]+)\/(.+)$/);
+	if (!m) return null;
+	let a = ipv6_bytes(m[1]);
+	if (!a) return null;
+	let mask = [];
+	let n = match(m[2], /^-(12[0-8]|1[01][0-9]|[1-9][0-9]?)$/);
+	if (n) {
+		let bits = +n[1];
+		for (let i = 0; i < 16; i++) {
+			let b = (bits >= 8) ? 8 : bits;
+			mask[i] = ~(0xff << (8 - b)) & 0xff;
+			bits -= b;
+		}
+	} else {
+		mask = ipv6_bytes(m[2]);
+		if (!mask) return null;
+	}
+	let any = false;
+	for (let i = 0; i < 16; i++) {
+		a[i] &= mask[i];
+		if (mask[i]) any = true;
+	}
+	if (!any) return null;
+	return { addr: ipv6_text(a), mask: ipv6_text(mask) };
+}
+
+function is_ipv6_masked(s) { return !!parse_ipv6_masked(s); }
+
 function is_domain(s) {
 	if (!s) return false;
 	s = '' + s;
@@ -77,7 +159,8 @@ function filter_options(opt, values) {
 		case 'mac_address': ok = is_mac_address(check_val); break;
 		case 'domain': ok = is_domain(check_val); break;
 		case 'ipv4': ok = is_ipv4(check_val); break;
-		case 'ipv6': ok = is_ipv6(check_val); break;
+		case 'ipv6': ok = is_ipv6_addr(check_val); break;
+		case 'ipv6_masked': ok = is_ipv6_masked(check_val); break;
 		}
 		if (ok) push(ret, v);
 	}
@@ -130,6 +213,9 @@ return {
 	str_first_word,
 	is_ipv4,
 	is_ipv6,
+	is_ipv6_addr,
+	is_ipv6_masked,
+	parse_ipv6_masked,
 	is_mac_address,
 	is_domain,
 	is_phys_dev,
