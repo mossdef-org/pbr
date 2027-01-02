@@ -1,0 +1,80 @@
+Testing masked IPv6 entries with IPv6 disabled.
+
+A masked entry is IPv6, so with ipv6_enabled off a policy or dns_policy made of
+nothing else is refused with errorPolicyProcessNoIpv6 rather than written. As an
+exclusion next to an IPv4 source it must not leave a broken or catch-all rule:
+only the IPv4 rule is emitted, and nothing IPv6 reaches the file.
+
+-- Testcase --
+import create_pbr from 'pbr';
+let pbr = create_pbr();
+let result = pbr.start_service(['on_start']);
+let nft = global.mocklib.read_captured('/var/run/pbr.nft') || '';
+let lines = split(nft, '\n');
+let rules_for = (c) => filter(lines, l => index(l, ' rule ') >= 0 && index(l, '"' + c + '"') >= 0);
+let err = (code, info) => length(filter(result.errors || [], e => e.code == code && '' + e.info == info));
+
+let checks = [];
+push(checks,
+	['masked only: no rule', length(rules_for('V6Only')) == 0],
+	['masked only: NoIpv6 reported', err('errorPolicyProcessNoIpv6', 'V6Only') == 1],
+	['dns masked only: no rule', length(rules_for('DnsV6Only')) == 0],
+	['dns masked only: NoIpv6 reported', err('errorPolicyProcessNoIpv6', 'DnsV6Only') == 1]);
+let v4 = rules_for('V4MaskedNeg');
+push(checks,
+	['ipv4 + masked exclusion: one IPv4 rule', length(v4) == 1 && index(v4[0], 'ip saddr { 192.168.1.5 }') >= 0],
+	['nothing IPv6 in the file', index(nft, 'ip6 ') < 0]);
+
+let pass = 0, fail = 0;
+for (let c in checks) {
+	if (c[1]) pass++;
+	else { fail++; printf("FAIL: %s\n", c[0]); }
+}
+printf("ipv6_host_mask_ipv6_disabled: %d/%d passed\n", pass, pass + fail);
+-- End --
+
+-- Expect stdout --
+ipv6_host_mask_ipv6_disabled: 6/6 passed
+-- End --
+
+-- File fs/stat~_sys_class_net_br-lan.json --
+{ "type": "link" }
+-- End --
+
+-- File uci/pbr.json --
+{
+	"pbr": [
+		{
+			".name": "config",
+			"enabled": "1",
+			"fw_mask": "00ff0000",
+			"ipv6_enabled": "0",
+			"resolver_set": "dnsmasq.nftset",
+			"strict_enforcement": "1",
+			"uplink_interface": "wan",
+			"uplink_interface6": "wan6",
+			"uplink_ip_rules_priority": "30000",
+			"uplink_mark": "00010000",
+			"verbosity": "2",
+			"lan_device": ["br-lan"],
+			"resolver_instance": ["*"],
+			"debug_performance": "0",
+			"nft_set_auto_merge": "1",
+			"nft_set_flags_interval": "1",
+			"nft_set_flags_timeout": "0",
+			"nft_set_policy": "performance",
+			"ignored_interface": ["vpnserver"]
+		}
+	],
+	"policy": [
+		{ ".name": "h1", "name": "V6Only", "enabled": "1", "interface": "wan",
+		  "src_addr": "::1234/-64" },
+		{ ".name": "h2", "name": "V4MaskedNeg", "enabled": "1", "interface": "wan",
+		  "src_addr": "192.168.1.5 !::bad/-64" }
+	],
+	"dns_policy": [
+		{ ".name": "d1", "name": "DnsV6Only", "enabled": "1",
+		  "src_addr": "::1234/-64", "dest_dns": "2606:4700:4700::1111" }
+	]
+}
+-- End --
