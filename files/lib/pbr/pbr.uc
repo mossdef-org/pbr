@@ -307,6 +307,22 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		return V.str_first_word(replace('' + (raw || ''), /!/g, ''));
 	}
 
+	// nft has no OR inside a rule, so masked IPv6 entries (`::1234/-64`) can
+	// only share a rule when they share the mask: the masked address is then
+	// looked up in one set. Split a positive masked group per mask; any other
+	// group stays whole.
+	function split_masked_groups(fg, fv) {
+		if (fg != 'ipv6_masked') return [fv];
+		let by_mask = {}, masks = [];
+		for (let v in split(fv, /\s+/)) {
+			let p = v ? V.parse_ipv6_masked(v) : null;
+			if (!p) continue;
+			if (!by_mask[p.mask]) { by_mask[p.mask] = []; push(masks, p.mask); }
+			push(by_mask[p.mask], v);
+		}
+		return map(masks, m => join(' ', by_mask[m]));
+	}
+
 	function collect_negations(list, addr, direction, iface, uid, name, use_resolver) {
 		let n4 = '', n6 = '', matched = '';
 		if (!addr) return { n4, n6, matched };
@@ -716,8 +732,8 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			output.fail(); return 1;
 		}
 	
-		let filter_list = 'phys_dev mac_address domain ipv4 ipv6';
-		let neg_list = 'phys_dev_negative mac_address_negative domain_negative ipv4_negative ipv6_negative';
+		let filter_list = 'phys_dev mac_address domain ipv4 ipv6 ipv6_masked';
+		let neg_list = 'phys_dev_negative mac_address_negative domain_negative ipv4_negative ipv6_negative ipv6_masked_negative';
 		let src_neg = collect_negations(neg_list, src_addr, 'src', null, null, name, false);
 		let has_positive = false;
 		let processed = src_neg.matched;
@@ -728,7 +744,8 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 			processed += (processed ? ' ' : '') + filtered;
 			if (V.str_contains(fg, 'ipv4') && !dest_dns_ipv4) continue;
 			if (V.str_contains(fg, 'ipv6') && !dest_dns_ipv6) continue;
-			dns_policy_routing(name, filtered, dest_dns, uid, dest_dns_port, dest_dns_ipv4, dest_dns_ipv6, src_neg);
+			for (let part in split_masked_groups(fg, filtered))
+				dns_policy_routing(name, part, dest_dns, uid, dest_dns_port, dest_dns_ipv4, dest_dns_ipv6, src_neg);
 		}
 		// Nothing but exclusions in src_addr: emit the single rule they describe,
 		// 'every source but these'.
@@ -879,10 +896,10 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		}
 		dest_addr = join(' ', j_parts);
 	
-		let filter_list_src = 'phys_dev mac_address domain ipv4 ipv6';
-		let filter_list_dest = 'domain ipv4 ipv6';
-		let neg_list_src = 'phys_dev_negative mac_address_negative domain_negative ipv4_negative ipv6_negative';
-		let neg_list_dest = 'domain_negative ipv4_negative ipv6_negative';
+		let filter_list_src = 'phys_dev mac_address domain ipv4 ipv6 ipv6_masked';
+		let filter_list_dest = 'domain ipv4 ipv6 ipv6_masked';
+		let neg_list_src = 'phys_dev_negative mac_address_negative domain_negative ipv4_negative ipv6_negative ipv6_masked_negative';
+		let neg_list_dest = 'domain_negative ipv4_negative ipv6_negative ipv6_masked_negative';
 		let processed_src = '', processed_dest = '';
 	
 		// One rule per positive group -- they are the policy's union of sources.
@@ -890,13 +907,13 @@ function create_pbr(fs_mod, uci_mod, ubus_mod) {
 		for (let fg in split(filter_list_src, /\s+/)) {
 			let fv = src_addr ? V.filter_options(fg, src_addr) : '';
 			if (!fv) continue;
-			push(src_groups, { fg, fv });
+			for (let part in split_masked_groups(fg, fv)) push(src_groups, { fg, fv: part });
 			processed_src += (processed_src ? ' ' : '') + fv;
 		}
 		for (let fg in split(filter_list_dest, /\s+/)) {
 			let fv = dest_addr ? V.filter_options(fg, dest_addr) : '';
 			if (!fv) continue;
-			push(dest_groups, { fg, fv });
+			for (let part in split_masked_groups(fg, fv)) push(dest_groups, { fg, fv: part });
 			processed_dest += (processed_dest ? ' ' : '') + fv;
 		}
 	
